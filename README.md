@@ -80,6 +80,7 @@ CohortX/
 │   ├── paths.py          # Central file paths
 │   ├── pipeline.py       # Data pipeline
 │   └── train_pipeline.py # Model training
+├── tests/
 ├── pyproject.toml
 ├── requirements.txt
 └── uv.lock
