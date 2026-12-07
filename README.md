@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚡ olist_customer_comeback Platform
+# ⚡ Olist Customer Comeback Platform
 
 ### *E-Commerce Customer Intelligence: SQL Analytics, Repeat-Purchase Prediction & Interactive Dashboard*
 
@@ -73,7 +73,7 @@ CohortX/
 │   ├── 04_model_comparison.ipynb
 │   └── 05_final_evaluation.ipynb
 ├── sql/                  # SQL analytics queries
-├── src/brazilian_ecommerce_analytics_customer_behavior/
+├── src/olist_customer_comback/
 │   ├── data_cleaning.py  # Cleaning functions
 │   ├── dataset.py        # Builds the ML dataset
 │   ├── features.py       # Feature engineering
@@ -163,7 +163,7 @@ Confirm that Python 3.10 or higher is installed before configuring your local en
 
 ```
 # Clone the repository and navigate to the project root
-git clone https://github.com/fatemasadik07/CohortX
+git clone https://github.com/fatemasadik07/olist_customer_comeback
 cd CohortX
 ```
 
@@ -206,13 +206,13 @@ This creates `database/olist.db`, prints a row count for every table, and checks
 #### 2. Clean Data & Build the ML Dataset 🧼
 
 ```
-python -m brazilian_ecommerce_analytics_customer_behavior.pipeline
+python -m olist_customer_comeback.pipeline
 ```
 
 #### 3. Train & Evaluate the Models 🤖
 
 ```
-python -m brazilian_ecommerce_analytics_customer_behavior.train_pipeline
+python -m olist_customer_comeback.train_pipeline
 ```
 
 #### 4. Launch the Dashboard 💻
