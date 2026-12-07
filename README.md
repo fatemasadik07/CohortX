@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚡ CohortX Platform
+# ⚡ olist_customer_comeback Platform
 
 ### *E-Commerce Customer Intelligence: SQL Analytics, Repeat-Purchase Prediction & Interactive Dashboard*
 
