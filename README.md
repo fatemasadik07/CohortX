@@ -43,6 +43,8 @@ The raw CSV files are **not stored in this repo**. Download the dataset from Kag
 | `product_category_name_translation.csv` | Categories (English names) |
 | `olist_order_payments_dataset.csv` | Payments |
 | `olist_order_reviews_dataset.csv` | Review scores (model feature) |
+| `olist_sellers_dataset.csv` | Seller performance analysis |
+
 
 </div>
 
