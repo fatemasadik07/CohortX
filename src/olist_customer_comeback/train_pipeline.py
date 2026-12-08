@@ -1,16 +1,3 @@
-"""Train and compare the repeat-purchase models.
-
-Run from the project root:
-    python -m olist_customer_comeback.train_pipeline
-
-What it does:
-  1. builds the customer-level ML dataset with run_pipeline()
-  2. splits it into train / test (stratified, so both keep the same share of repeat buyers)
-  3. trains a baseline, Logistic Regression, Random Forest and XGBoost
-  4. picks each model's decision threshold on the TRAINING data only (cross-validation)
-  5. reports PR-AUC, precision, recall and F1 on the untouched test set
-  6. saves the comparison table and the best model for the dashboard / API
-"""
 from pathlib import Path
 
 import joblib
