@@ -1,7 +1,7 @@
 [project]
 name = "olist_customer_comeback"
 version = "0.1.0"
-description = "Add your description here"
+description = "Olist e-commerce analytics: SQL insights, repeat-purchase prediction and an interactive dashboard"
 readme = "README.md"
 authors = [
     { name = "MennaAhmed", email = "menna.ahmed.py@gmail.com" }
@@ -13,6 +13,11 @@ dependencies = [
     "pandas>=2.3.3",
     "scikit-learn>=1.7.2",
     "seaborn>=0.13.2",
+    "xgboost",
+    "plotly",
+    "streamlit",
+    "fastapi",
+    "uvicorn",
 ]
 
 [build-system]
