@@ -16,7 +16,7 @@
 
 Let's be real: keeping existing customers around is *so* much easier and cheaper than constantly chasing new ones! But most e-commerce teams are sitting on piles of order data without a clear view of **how customers buy** or **who is likely to come back**.
 
-We built **CohortX** to fix that with a super smooth, step-by-step workflow:
+We built **Olist Customer Comeback Platform** to fix that with a super smooth, step-by-step workflow:
 
 1. **Store It Properly:** A relational database holding customers, orders, products, categories, and payments, so the data finally lives in one organised place.
 2. **Ask SQL the Big Questions:** Purchase frequency, revenue, average order value, product performance, and repeat-purchase patterns, all answered with clean SQL.
@@ -57,7 +57,7 @@ The raw CSV files are **not stored in this repo**. Download the dataset from Kag
 ## 🗂️ Project Structure
 
 ```
-CohortX/
+olist_customer_comeback/
 ├── api/                  # Prediction API
 ├── dashboard/            # Interactive dashboard
 ├── data/
@@ -75,7 +75,7 @@ CohortX/
 │   ├── 04_model_comparison.ipynb
 │   └── 05_final_evaluation.ipynb
 ├── sql/                  # SQL analytics queries
-├── src/olist_customer_comback/
+├── src/olist_customer_comeback/
 │   ├── data_cleaning.py  # Cleaning functions
 │   ├── dataset.py        # Builds the ML dataset
 │   ├── features.py       # Feature engineering
@@ -122,7 +122,7 @@ customers ──< orders ──< order_items >── products >── categories
                 └──< order_reviews
 ```
 
-- The schema is in `database/schema.sql` and the loader is `database/load_data.py`.
+- The schema is in `database/schema.sql`, and the loader is `database/load_data.py`.
 - The analytics queries are in `sql/`:
 
 | Query | Question it answers |
@@ -166,7 +166,7 @@ Confirm that Python 3.10 or higher is installed before configuring your local en
 ```
 # Clone the repository and navigate to the project root
 git clone https://github.com/fatemasadik07/olist_customer_comeback
-cd CohortX
+cd olist_customer_comeback
 ```
 
 **Option A: with uv (recommended)**
@@ -208,7 +208,7 @@ This creates `database/olist.db`, prints a row count for every table, and checks
 #### 2. Clean Data & Build the ML Dataset 🧼
 
 ```
-python -m olist_customer_comeback.pipeline
+PYTHONPATH=src python -m olist_customer_comeback.pipeline
 ```
 
 #### 3. Train & Evaluate the Models 🤖
