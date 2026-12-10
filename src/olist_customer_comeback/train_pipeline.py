@@ -1,5 +1,7 @@
 from pathlib import Path
-
+from xmlrpc import client
+import mlflow
+import mlflow.sklearn
 import joblib
 import numpy as np
 import pandas as pd
@@ -114,6 +116,10 @@ def train_models():
     # 1. Prepare the customer-level ML dataset with the existing project pipeline.
     df = run_pipeline()
 
+    # Connect to the local MLflow tracking server.
+    mlflow.set_tracking_uri("http://127.0.0.1:5000")
+    mlflow.set_experiment("Olist Customer Comeback")
+
     # 2. Separate the input features (X) from the target (y).
     missing = [c for c in FEATURE_COLUMNS + ["target"] if c not in df.columns]
     if missing:
@@ -139,31 +145,67 @@ def train_models():
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
     results, trained_models, thresholds = [], {}, {}
 
+
+    run_ids = {}
+
     for name, model in build_models(y_train).items():
-        if name == "Dummy":
-            threshold = 0.5
-        else:
-            cv_probabilities = cross_val_predict(
-                model, X_train, y_train, cv=cv, method="predict_proba"
-            )[:, 1]
-            threshold = best_f1_threshold(y_train, cv_probabilities)
 
-        model.fit(X_train, y_train)
-        probabilities = model.predict_proba(X_test)[:, 1]
-        predictions = (probabilities >= threshold).astype(int)
+        with mlflow.start_run(run_name=name) as run:
 
-        results.append(
-            {
-                "Model": name,
+            # Log basic training information.
+            mlflow.log_params({
+                "model_name": name,
+                "random_state": RANDOM_STATE,
+                "test_size": TEST_SIZE,
+                "number_of_features": len(FEATURE_COLUMNS),
+                "training_rows": len(y_train),
+            })
+
+            # Log simple model parameters.
+            model_params = {
+                key: str(value)[:500]
+                for key, value in model.get_params(deep=True).items()
+                if isinstance(value, (str, int, float, bool))
+                or value is None
+            }
+            mlflow.log_params(model_params)
+
+            # Choose the decision threshold using training data only.
+            if name == "Dummy":
+                threshold = 0.5
+            else:
+                cv_probabilities = cross_val_predict(
+                    model, X_train, y_train, cv=cv, method="predict_proba"
+                )[:, 1]
+                threshold = best_f1_threshold(y_train, cv_probabilities)
+
+            # Train and evaluate the model.
+            model.fit(X_train, y_train)
+            probabilities = model.predict_proba(X_test)[:, 1]
+            predictions = (probabilities >= threshold).astype(int)
+
+            # Calculate evaluation metrics.
+            metrics = {
                 "PR-AUC": average_precision_score(y_test, probabilities),
                 "Precision": precision_score(y_test, predictions, zero_division=0),
                 "Recall": recall_score(y_test, predictions, zero_division=0),
                 "F1-score": f1_score(y_test, predictions, zero_division=0),
                 "Threshold": threshold,
             }
-        )
-        trained_models[name] = model
-        thresholds[name] = threshold
+
+            results.append({"Model": name, **metrics})
+            trained_models[name] = model
+            thresholds[name] = threshold
+
+            # Log evaluation metrics and the trained model.
+            mlflow.log_metrics(metrics)
+            mlflow.sklearn.log_model(
+                model,
+                name="trained_model",
+                serialization_format="cloudpickle"
+            )
+
+            run_ids[name] = run.info.run_id
 
     # 5. Put the results in a table, best PR-AUC first, and save it.
     results_df = (
@@ -173,6 +215,16 @@ def train_models():
     )
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
     results_df.to_csv(REPORTS_DIR / "model_comparison.csv", index=False)
+
+    # Log the comparison report to every model run
+    client = mlflow.tracking.MlflowClient()
+
+    for run_id in run_ids.values():
+        client.log_artifact(
+            run_id,
+            str(REPORTS_DIR / "model_comparison.csv")
+        )
+
 
     print("\nModel comparison (test set):")
     print(results_df.round(3).to_string(index=False))
@@ -193,6 +245,14 @@ def train_models():
         },
         MODELS_DIR / "best_model.joblib",
     )
+
+    # Also save the final best-model artifact in its MLflow run.
+    client.log_artifact(
+        run_ids[best_name],
+        str(MODELS_DIR / "best_model.joblib")
+    )
+
+
     print(f"Best model: {best_name} -> saved to {MODELS_DIR / 'best_model.joblib'}")
 
     return results_df, trained_models

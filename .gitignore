@@ -29,3 +29,11 @@ Thumbs.db
 
 # Large files that don't belong in the repo
 data/raw/olist_geolocation_dataset.csv
+
+# MLflow
+mlflow.db
+mlflow.db-journal
+mlflow.db-wal
+mlflow.db-shm
+mlartifacts/
+mlruns/
