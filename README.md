@@ -233,7 +233,6 @@ uvicorn api.main:app --reload --port 8000
 
 Interactive docs: [http://localhost:8000/docs](http://localhost:8000/docs)
 
----
 
 #### 6. Start MLflow Experiment Tracking 📊
 
