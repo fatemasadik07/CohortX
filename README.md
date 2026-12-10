@@ -235,6 +235,20 @@ Interactive docs: [http://localhost:8000/docs](http://localhost:8000/docs)
 
 ---
 
+#### 6. Start MLflow Experiment Tracking 📊
+
+Run the following command from the project root:
+
+```powershell
+uv run --link-mode=copy mlflow ui --backend-store-uri sqlite:///mlflow.db --default-artifact-root ./mlartifacts --host 127.0.0.1 --port 5000
+```
+
+Open the MLflow dashboard at:
+
+[http://127.0.0.1:5000](http://127.0.0.1:5000)
+
+---
+
 ## 📈 Dashboard Pages
 
 | Page | What You'll See |
