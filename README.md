@@ -242,9 +242,7 @@ Run the following command from the project root:
 uv run --link-mode=copy mlflow ui --backend-store-uri sqlite:///mlflow.db --default-artifact-root ./mlartifacts --host 127.0.0.1 --port 5000
 ```
 
-Open the MLflow dashboard at:
-
-[http://127.0.0.1:5000](http://127.0.0.1:5000)
+Open the MLflow dashboard at: [http://127.0.0.1:5000](http://127.0.0.1:5000)
 
 ---
 
