@@ -23,8 +23,7 @@ FEATURE_COLUMNS = [
     "total_spending", "avg_order_value",
     "is_repeat_customer", "cancel_rate", "days_between_first_last",
     "days_since_first_purchase", "log_total_spending", "log_avg_order_value",
-] + EXTRA_FEATURES
-
+] + EXTRA_FEATURES + ["log_avg_delivery_days"]
 
 def build_extra_features(customers, orders, order_items, order_payments,
                          order_reviews, cutoff=OBSERVATION_END):
@@ -96,10 +95,12 @@ def add_features(df):
     df["days_since_first_purchase"] = (OBSERVATION_END - df["first_purchase"]).dt.days
     df["log_total_spending"] = np.log1p(df["total_spending"])
     df["log_avg_order_value"] = np.log1p(df["avg_order_value"])
-    df["log_avg_delivery_days"] = np.log1p(df["avg_delivery_days"])
+
     extra = build_extra_features(
         read_customers(), read_orders(), read_order_items(),
         read_order_payments(), read_order_reviews(),
     )
     df = df.merge(extra, on="customer_unique_id", how="left")
+
+    df["log_avg_delivery_days"] = np.log1p(df["avg_delivery_days"].clip(lower=0))
     return df

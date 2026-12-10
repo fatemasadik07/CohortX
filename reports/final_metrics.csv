@@ -1,0 +1,5 @@
+Metric,Final model,No-skill baseline
+PR-AUC,0.021,0.008
+Precision,0.04,0.008
+Recall,0.117,1.0
+F1-score,0.059,
