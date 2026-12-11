@@ -1,10 +1,20 @@
+"""Train and compare models for the question:
+   After a customer's first order, will they buy again within 180 days?
+
+Run from the project root:
+    python -m olist_customer_comeback.train_pipeline
+
+Two experiments are run and reported separately (their numbers must not be compared directly,
+because they use different information):
+    "checkout" -> only what is known when the first order is placed
+    "full"     -> the instructor's feature set (adds delivery time, delay and review score)
+"""
 from pathlib import Path
-from xmlrpc import client
-import mlflow
-import mlflow.sklearn
+
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.compose import ColumnTransformer
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
@@ -12,251 +22,161 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     average_precision_score,
     f1_score,
-    precision_recall_curve,
     precision_score,
     recall_score,
+    roc_auc_score,
 )
-from sklearn.model_selection import StratifiedKFold, cross_val_predict, train_test_split
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import GridSearchCV, TimeSeriesSplit, cross_val_score
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from .feature_engineering import FEATURE_COLUMNS
+from .feature_engineering import CAT_FEATURES, CHECKOUT_NUM, NUM_FEATURES, time_split
 from .paths import REPORTS_DIR
 from .pipeline import run_pipeline
 
-try:  # XGBoost is optional: the script still runs without it
-    from xgboost import XGBClassifier
-except ImportError:  # pragma: no cover
-    XGBClassifier = None
-
-RANDOM_STATE = 42
-TEST_SIZE = 0.20
-# <repo>/src/olist_customer_comeback/train_pipeline.py -> <repo>/models
 MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
+RANDOM_STATE = 42
+TEST_SHARE = 0.20      # the newest 20% of customers are the test set
+PURGE = True           # True: drop train customers whose 180-day answer overlaps the test period
+                       # False: plain chronological split (exactly like the instructor's notebook)
+THRESHOLD = 0.5        # cut-off used for precision / recall / F1
+
+FEATURE_SETS = {
+    "checkout": (CHECKOUT_NUM, CAT_FEATURES),
+    "full": (NUM_FEATURES, CAT_FEATURES),
+}
 
 
-def build_models(y_train):
-    """Return the models to compare. Every model handles missing values the same way."""
-    # Repeat buyers are rare, so the rare class gets more weight during training.
-    n_pos = int(y_train.sum())
-    n_neg = int(len(y_train) - n_pos)
+def prepare_split(feature_set, df=None):
+    """Chronological train/test split. Returns X_train, y_train, X_test, y_test."""
+    if df is None:
+        df = run_pipeline(save=False)
+    num_features, cat_features = FEATURE_SETS[feature_set]
+    columns = num_features + cat_features
 
-    models = {
-        "Dummy": make_pipeline(
-            SimpleImputer(strategy="median"),
-            DummyClassifier(strategy="prior"),
-        ),
-        "Logistic Regression": make_pipeline(
-            SimpleImputer(strategy="median"),
-            StandardScaler(),
-            LogisticRegression(
-                class_weight="balanced", max_iter=1000, random_state=RANDOM_STATE
-            ),
-        ),
-        "Random Forest": make_pipeline(
-            SimpleImputer(strategy="median"),
-            RandomForestClassifier(
-                n_estimators=200,
-                min_samples_leaf=5,
-                class_weight="balanced",
-                n_jobs=-1,
-                random_state=RANDOM_STATE,
-            ),
-        ),
+    train, test = time_split(df, test_share=TEST_SHARE, purge=PURGE)
+    train = train.sort_values("order_purchase_timestamp")   # time-based CV needs sorted rows
+    return train[columns], train["target"], test[columns], test["target"]
+
+
+def make_preprocess(num_features, cat_features):
+    """Numbers: fill missing with the median, then scale.
+    Categories: fill missing with 'unknown', then one-hot encode (rare categories are grouped)."""
+    num_pipeline = Pipeline([
+        ("imputer", SimpleImputer(strategy="median")),
+        ("scaler", StandardScaler()),
+    ])
+    cat_pipeline = Pipeline([
+        ("imputer", SimpleImputer(strategy="constant", fill_value="unknown")),
+        ("onehot", OneHotEncoder(handle_unknown="infrequent_if_exist", min_frequency=50)),
+    ])
+    return ColumnTransformer([
+        ("num", num_pipeline, num_features),
+        ("cat", cat_pipeline, cat_features),
+    ])
+
+
+def make_models(num_features, cat_features, cv):
+    """The models we compare. Every model gets its own fresh preprocessing."""
+    def pipe(model):
+        return Pipeline([("preprocess", make_preprocess(num_features, cat_features)),
+                         ("model", model)])
+
+    # Grid search: try several values of C (regularization strength) with time-based CV
+    grid = GridSearchCV(
+        pipe(LogisticRegression(class_weight="balanced", max_iter=2000)),
+        param_grid={"model__C": [0.001, 0.01, 0.1, 1, 10]},
+        cv=cv, scoring="average_precision", n_jobs=-1,
+    )
+    return {
+        "Dummy (baseline)": pipe(DummyClassifier(strategy="prior")),
+        "Logistic Regression": pipe(LogisticRegression(class_weight="balanced", max_iter=2000)),
+        "Logistic Regression (tuned)": grid,
+        "Random Forest": pipe(RandomForestClassifier(
+            n_estimators=200, min_samples_leaf=20, class_weight="balanced_subsample",
+            random_state=RANDOM_STATE, n_jobs=-1)),
     }
-    if XGBClassifier is not None:
-        models["XGBoost"] = make_pipeline(
-            SimpleImputer(strategy="median"),
-            XGBClassifier(
-                n_estimators=300,
-                learning_rate=0.05,
-                max_depth=4,
-                subsample=0.8,
-                colsample_bytree=0.8,
-                scale_pos_weight=n_neg / max(n_pos, 1),
-                eval_metric="logloss",
-                n_jobs=-1,
-                random_state=RANDOM_STATE,
-            ),
-        )
-    return models
 
 
-def best_f1_threshold(y_true, probabilities):
-    """Probability cut-off that gives the best F1 score."""
-    precision, recall, thresholds = precision_recall_curve(y_true, probabilities)
-    f1 = 2 * precision[:-1] * recall[:-1] / np.clip(precision[:-1] + recall[:-1], 1e-12, None)
-    return float(thresholds[int(np.argmax(f1))]) if len(thresholds) else 0.5
+def evaluate(model, X, y, threshold=THRESHOLD):
+    """All the metrics we report. Returns (dict of metrics, predicted probabilities)."""
+    proba = model.predict_proba(X)[:, 1]
+    pred = (proba >= threshold).astype(int)
+    base_rate = y.mean()
+
+    # ranking metrics: sort customers from most to least likely to come back
+    y_sorted = y.values[np.argsort(-proba, kind="stable")]
+    metrics = {
+        "PR-AUC": average_precision_score(y, proba),
+        "ROC-AUC": roc_auc_score(y, proba),
+        "Precision": precision_score(y, pred, zero_division=0),
+        "Recall": recall_score(y, pred, zero_division=0),
+        "F1-score": f1_score(y, pred, zero_division=0),
+    }
+    for share in (0.05, 0.10):
+        k = int(len(y) * share)
+        precision_at_k = y_sorted[:k].mean()
+        metrics[f"Precision@top{int(share * 100)}%"] = precision_at_k
+        metrics[f"Lift@top{int(share * 100)}%"] = precision_at_k / base_rate
+    return metrics, proba
 
 
-def leakage_check(X_test, y_test, limit=0.5):
-    """Warn if a single feature almost predicts the target on its own.
+def train_models(feature_set="full", df=None, save_model=True):
+    """Train every model on the train set, choose the best one using ONLY the train set
+    (cross-validation), then report all models on the untouched test set.
 
-    With very few repeat buyers, one honest feature can't reach a high PR-AUC.
-    If it does, that feature probably contains information from AFTER the cutoff date.
-    """
-    suspicious = []
-    for col in X_test.columns:
-        values = X_test[col].fillna(X_test[col].median())
-        score = max(
-            average_precision_score(y_test, values),
-            average_precision_score(y_test, -values),
-        )
-        if score > limit:
-            suspicious.append((col, round(float(score), 3)))
-    if suspicious:
-        print("\nWARNING: possible data leakage. These features alone score a very high PR-AUC:")
-        for col, score in suspicious:
-            print(f"   - {col}: {score}")
-        print("   Check that they are built only from orders BEFORE the cutoff date.")
-    return suspicious
+    Returns (results table, dict of fitted models)."""
+    X_train, y_train, X_test, y_test = prepare_split(feature_set, df)
+    num_features, cat_features = FEATURE_SETS[feature_set]
 
+    print(f"\n=== Feature set: {feature_set} ===")
+    print(f"Train: {len(X_train):,} customers, {int(y_train.sum())} repeat buyers ({y_train.mean():.2%})")
+    print(f"Test : {len(X_test):,} customers, {int(y_test.sum())} repeat buyers ({y_test.mean():.2%})")
 
-def train_models():
-    # 1. Prepare the customer-level ML dataset with the existing project pipeline.
-    df = run_pipeline()
+    # time-based cross-validation: always train on older customers, validate on newer ones
+    cv = TimeSeriesSplit(n_splits=5)
+    models = make_models(num_features, cat_features, cv)
 
-    # Connect to the local MLflow tracking server.
-    mlflow.set_tracking_uri("http://127.0.0.1:5000")
-    mlflow.set_experiment("Olist Customer Comeback")
-
-    # 2. Separate the input features (X) from the target (y).
-    missing = [c for c in FEATURE_COLUMNS + ["target"] if c not in df.columns]
-    if missing:
-        raise ValueError(f"Columns missing from the ML dataset: {missing}")
-    if "target" in FEATURE_COLUMNS:
-        raise ValueError("'target' must not be one of the feature columns.")
-
-    X = df[FEATURE_COLUMNS].copy()
-    y = df["target"].astype(int).copy()
-    print(f"Customers: {len(y):,} | repeat buyers: {int(y.sum()):,} ({100 * y.mean():.2f}%)")
-
-    # 3. Split into train and test sets. Stratification keeps the class proportions equal.
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=TEST_SIZE, random_state=RANDOM_STATE, stratify=y
-    )
-    print(f"Train: {len(y_train):,} ({int(y_train.sum())} repeat) | "
-          f"Test: {len(y_test):,} ({int(y_test.sum())} repeat)")
-
-    leakage_check(X_test, y_test)
-
-    # 4. Train each model. The decision threshold is chosen on the training data only,
-    #    using cross-validated predictions, so the test set stays untouched.
-    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
-    results, trained_models, thresholds = [], {}, {}
-
-
-    run_ids = {}
-
-    for name, model in build_models(y_train).items():
-
-        with mlflow.start_run(run_name=name) as run:
-
-            # Log basic training information.
-            mlflow.log_params({
-                "model_name": name,
-                "random_state": RANDOM_STATE,
-                "test_size": TEST_SIZE,
-                "number_of_features": len(FEATURE_COLUMNS),
-                "training_rows": len(y_train),
-            })
-
-            # Log simple model parameters.
-            model_params = {
-                key: str(value)[:500]
-                for key, value in model.get_params(deep=True).items()
-                if isinstance(value, (str, int, float, bool))
-                or value is None
-            }
-            mlflow.log_params(model_params)
-
-            # Choose the decision threshold using training data only.
-            if name == "Dummy":
-                threshold = 0.5
-            else:
-                cv_probabilities = cross_val_predict(
-                    model, X_train, y_train, cv=cv, method="predict_proba"
-                )[:, 1]
-                threshold = best_f1_threshold(y_train, cv_probabilities)
-
-            # Train and evaluate the model.
+    rows, fitted = [], {}
+    for name, model in models.items():
+        if name == "Logistic Regression (tuned)":
+            model.fit(X_train, y_train)               # the grid search does its own CV
+            cv_score = model.best_score_
+            fitted[name] = model.best_estimator_
+        else:
+            cv_score = cross_val_score(model, X_train, y_train, cv=cv,
+                                       scoring="average_precision").mean()
             model.fit(X_train, y_train)
-            probabilities = model.predict_proba(X_test)[:, 1]
-            predictions = (probabilities >= threshold).astype(int)
+            fitted[name] = model
+        metrics, _ = evaluate(fitted[name], X_test, y_test)
+        rows.append({"Feature set": feature_set, "Model": name, "CV PR-AUC (train)": cv_score, **metrics})
+        print(f"  {name:<30} CV PR-AUC {cv_score:.4f} | test PR-AUC {metrics['PR-AUC']:.4f}")
 
-            # Calculate evaluation metrics.
-            metrics = {
-                "PR-AUC": average_precision_score(y_test, probabilities),
-                "Precision": precision_score(y_test, predictions, zero_division=0),
-                "Recall": recall_score(y_test, predictions, zero_division=0),
-                "F1-score": f1_score(y_test, predictions, zero_division=0),
-                "Threshold": threshold,
-            }
+    results = pd.DataFrame(rows)
 
-            results.append({"Model": name, **metrics})
-            trained_models[name] = model
-            thresholds[name] = threshold
+    # choose the best model by cross-validation on the train set (never by the test set)
+    real_models = results[results["Model"] != "Dummy (baseline)"]
+    best_name = real_models.loc[real_models["CV PR-AUC (train)"].idxmax(), "Model"]
+    results["Selected"] = results["Model"] == best_name
+    print(f"  Selected by cross-validation: {best_name}")
 
-            # Log evaluation metrics and the trained model.
-            mlflow.log_metrics(metrics)
-            mlflow.sklearn.log_model(
-                model,
-                name="trained_model",
-                serialization_format="cloudpickle"
-            )
-
-            run_ids[name] = run.info.run_id
-
-    # 5. Put the results in a table, best PR-AUC first, and save it.
-    results_df = (
-        pd.DataFrame(results)
-        .sort_values(by="PR-AUC", ascending=False)
-        .reset_index(drop=True)
-    )
-    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    results_df.to_csv(REPORTS_DIR / "model_comparison.csv", index=False)
-
-    # Log the comparison report to every model run
-    client = mlflow.tracking.MlflowClient()
-
-    for run_id in run_ids.values():
-        client.log_artifact(
-            run_id,
-            str(REPORTS_DIR / "model_comparison.csv")
+    if save_model:
+        MODELS_DIR.mkdir(parents=True, exist_ok=True)
+        joblib.dump(
+            {"model": fitted[best_name], "name": best_name, "feature_set": feature_set,
+             "features": num_features + cat_features},
+            MODELS_DIR / f"best_model_{feature_set}.joblib",
         )
-
-
-    print("\nModel comparison (test set):")
-    print(results_df.round(3).to_string(index=False))
-    print(f"\nBaseline PR-AUC is about the repeat rate ({y_test.mean():.3f}); "
-          "a useful model must beat it clearly.")
-    print(f"Results saved to: {REPORTS_DIR / 'model_comparison.csv'}")
-
-    # 6. Save the best real model (not the dummy) for the dashboard and the API.
-    real_models = results_df[results_df["Model"] != "Dummy"]
-    best_name = real_models.iloc[0]["Model"]
-    MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    joblib.dump(
-        {
-            "model": trained_models[best_name],
-            "name": best_name,
-            "threshold": thresholds[best_name],
-            "features": FEATURE_COLUMNS,
-        },
-        MODELS_DIR / "best_model.joblib",
-    )
-
-    # Also save the final best-model artifact in its MLflow run.
-    client.log_artifact(
-        run_ids[best_name],
-        str(MODELS_DIR / "best_model.joblib")
-    )
-
-
-    print(f"Best model: {best_name} -> saved to {MODELS_DIR / 'best_model.joblib'}")
-
-    return results_df, trained_models
+    return results, fitted
 
 
 if __name__ == "__main__":
-    train_models()
+    data = run_pipeline(save=False)
+    all_results = [train_models(name, data)[0] for name in FEATURE_SETS]
+    table = pd.concat(all_results, ignore_index=True)
+
+    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    table.to_csv(REPORTS_DIR / "model_results.csv", index=False)
+    print("\nTest-set results:")
+    print(table.drop(columns=["Selected"]).round(4).to_string(index=False))
+    print("\nSaved to:", REPORTS_DIR / "model_results.csv")
