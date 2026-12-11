@@ -1,8 +1,0 @@
-streamlit>=1.36
-pandas
-numpy
-plotly
-joblib
-# IMPORTANT: pin this to the exact version the model was trained with,
-# e.g. scikit-learn==1.6.1 (check with: pip show scikit-learn in the training env)
-scikit-learn
