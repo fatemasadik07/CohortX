@@ -167,7 +167,13 @@ if proba is not None:
         fig = px.histogram(df, x="repeat_probability", color="prediction", nbins=50,
                            color_discrete_map={"Will repeat": PRIMARY, "Won't repeat": MUTED})
         fig.add_vline(x=threshold, line_dash="dash", line_color=GREY)
-        fig.update_layout(xaxis_title="Predicted probability of another order", yaxis_title="Customers")
+        fig.update_layout(
+            xaxis_title="Predicted probability of another order",
+            yaxis_title="Customers",
+            # Force the bar baseline to 0. Plotly otherwise auto-ranges to the
+            # data's min, which exaggerates the differences between bars.
+            yaxis=dict(rangemode="tozero"),
+        )
         show_chart(fig, 380)
     with c2:
         section("Most likely to buy again")
