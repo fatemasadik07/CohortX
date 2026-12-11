@@ -220,7 +220,7 @@ python -m olist_customer_comeback.train_pipeline
 #### 4. Launch the Dashboard 💻
 
 ```
-streamlit run dashboard/app.py
+python -m streamlit run dashboard/dashboard/Home.py
 ```
 
 The app will open at [http://localhost:8501](http://localhost:8501).
