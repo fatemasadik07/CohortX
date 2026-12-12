@@ -1,12 +1,3 @@
-"""
-Model predictions.
-
-Reads models/best_model.joblib, saved as a dict:
-    {"model": <sklearn Pipeline>, "name": ..., "threshold": ..., "features": [...]}
-(a bare estimator also works). Picks the file in data/ml_dataset/ that contains
-the most of the model's features, and lets you switch files in the sidebar.
-"""
-
 import json
 from pathlib import Path
 
@@ -108,6 +99,12 @@ def make_compatible(estimator) -> None:
 
 def get_importances(estimator, names):
     final = list(estimator.named_steps.values())[-1] if hasattr(estimator, "named_steps") else estimator
+    # After one-hot encoding the model has more inputs than raw columns, so take the real names.
+    if hasattr(estimator, "steps") and len(estimator.steps) > 1:
+        try:
+            names = [n.split("__", 1)[-1] for n in estimator[:-1].get_feature_names_out()]
+        except Exception:
+            pass
     if hasattr(final, "feature_importances_"):
         values, signed = np.asarray(final.feature_importances_), False
     elif hasattr(final, "coef_"):
@@ -148,10 +145,17 @@ df = read_dataset(str(ML_DATASET_DIR / choice))
 id_col = next((c for c in ID_CANDIDATES if c in df.columns), None)
 label_col = next((c for c in LABEL_CANDIDATES if c in df.columns and c not in (features or [])), None)
 feature_cols = features or [c for c in df.select_dtypes("number").columns if c not in {id_col, label_col}]
+test_only = False
 if label_col:
-    from sklearn.model_selection import train_test_split
-    if st.sidebar.toggle("Test set only (matches the report)", value=True):
-        _, df = train_test_split(df, test_size=0.20, random_state=42, stratify=df[label_col])
+    test_only = st.sidebar.toggle("Test set only (matches the report)", value=True)
+    if test_only:
+        # Same rule as the training script: the newest 20% of customers by first order date.
+        if "order_purchase_timestamp" in df.columns:
+            ts = pd.to_datetime(df["order_purchase_timestamp"], errors="coerce")
+            df = df[ts >= ts.quantile(0.80)]
+        else:
+            test_only = False
+            st.sidebar.warning("No order_purchase_timestamp column, so all rows are shown (including training data).")
 model_name = bundle["name"] if bundle else "Not found"
 if bundle and bundle["feature_set"]:
     model_name = f"{bundle['feature_set'].title()} — {model_name}"
@@ -235,7 +239,9 @@ if proba is not None:
         y_pred = df["predicted_repeat"]
         st.divider()
         section("How accurate is it?",
-                "Measured on the same 20% test set used in the report (7,627 customers the model never saw).")
+                f"Measured on the newest 20% of customers, the test set used in the report ({len(df):,} customers the model never saw)."
+                if test_only else
+                "Measured on all rows shown, which include customers the model was trained on, so the scores look better than in the report.")
         kpi_row([
             ("Precision", f"{precision_score(y_true, y_pred, zero_division=0):.3f}",
              "of predicted repeaters, share who did"),
