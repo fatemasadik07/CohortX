@@ -8,6 +8,7 @@ the most of the model's features, and lets you switch files in the sidebar.
 """
 
 import json
+from pathlib import Path
 
 import joblib
 import numpy as np
@@ -17,7 +18,7 @@ import sklearn
 import streamlit as st
 
 from db_utils import (
-    ACCENT, ALERT, GREY, ML_DATASET_DIR, MODELS_DIR, MUTED, PRIMARY, apply_page_style,
+    ACCENT, ALERT, GREY, ML_DATASET_DIR, MODELS_DIR, MUTED, PRIMARY, REPORTS_DIR, apply_page_style,
     format_number, kpi_row, section, show_chart,
 )
 
@@ -30,20 +31,50 @@ LABEL_CANDIDATES = ["repeat_purchase", "target", "label", "will_repeat", "is_rep
 ID_CANDIDATES = ["customer_unique_id", "customer_id", "id"]
 
 
-@st.cache_resource
-def load_bundle():
+def list_model_paths():
     if not MODELS_DIR.exists():
+        return []
+
+    preferred = [
+        "best_model_checkout.joblib",
+        "best_model_full.joblib",
+        "best_model.joblib",
+    ]
+    paths = [MODELS_DIR / name for name in preferred if (MODELS_DIR / name).is_file()]
+    paths.extend(
+        path for path in sorted(
+            list(MODELS_DIR.glob("*.joblib")) + list(MODELS_DIR.glob("*.pkl"))
+        )
+        if path not in paths
+    )
+    return paths
+
+
+def model_label(path):
+    labels = {
+        "best_model_checkout.joblib": "Checkout model (checkout-time features)",
+        "best_model_full.joblib": "Full model (includes later customer information)",
+        "best_model.joblib": "Legacy model",
+    }
+    return labels.get(path.name, path.stem.replace("_", " ").title())
+
+
+@st.cache_resource
+def _load_bundle(path_str: str, modified_ns: int):
+    path = Path(path_str)
+    obj = joblib.load(path)
+    if isinstance(obj, dict) and "model" in obj:
+        return {"model": obj["model"], "name": obj.get("name", path.stem),
+                "threshold": obj.get("threshold"), "features": obj.get("features"),
+                "feature_set": obj.get("feature_set"), "file": path.name}
+    return {"model": obj, "name": path.stem, "threshold": None, "features": None,
+            "feature_set": None, "file": path.name}
+
+
+def load_bundle(path):
+    if path is None:
         return None
-    for pattern in ["best_model.joblib", "*.joblib", "*.pkl"]:
-        hits = sorted(MODELS_DIR.glob(pattern))
-        if hits:
-            path = hits[0]
-            obj = joblib.load(path)
-            if isinstance(obj, dict) and "model" in obj:
-                return {"model": obj["model"], "name": obj.get("name", path.stem),
-                        "threshold": obj.get("threshold"), "features": obj.get("features"), "file": path.name}
-            return {"model": obj, "name": path.stem, "threshold": None, "features": None, "file": path.name}
-    return None
+    return _load_bundle(str(path), path.stat().st_mtime_ns)
 
 
 def list_datasets():
@@ -89,7 +120,17 @@ def get_importances(estimator, names):
     return out, signed
 
 
-bundle = load_bundle()
+model_paths = list_model_paths()
+if len(model_paths) > 1:
+    selected_model_path = st.sidebar.selectbox(
+        "Model",
+        model_paths,
+        format_func=model_label,
+    )
+else:
+    selected_model_path = model_paths[0] if model_paths else None
+
+bundle = load_bundle(selected_model_path)
 datasets = list_datasets()
 if not datasets:
     st.warning(f"No CSV or Parquet file in `{ML_DATASET_DIR}`. Add the model's feature table there.")
@@ -111,8 +152,12 @@ if label_col:
     from sklearn.model_selection import train_test_split
     if st.sidebar.toggle("Test set only (matches the report)", value=True):
         _, df = train_test_split(df, test_size=0.20, random_state=42, stratify=df[label_col])
+model_name = bundle["name"] if bundle else "Not found"
+if bundle and bundle["feature_set"]:
+    model_name = f"{bundle['feature_set'].title()} — {model_name}"
+
 kpi_row([
-    ("Model", bundle["name"] if bundle else "Not found"),
+    ("Model", model_name),
     ("Features used", format_number(len(feature_cols))),
     ("Saved threshold", f"{bundle['threshold']:.3f}" if bundle and bundle["threshold"] is not None else "—"),
     ("Rows in dataset", format_number(len(df)), f"from {choice}"),
@@ -233,8 +278,38 @@ if proba is not None:
 
 st.divider()
 section("Model comparison")
+results_path = REPORTS_DIR / "model_results.csv"
 metrics_path = MODELS_DIR / "metrics.json"
-if metrics_path.exists():
+if results_path.exists():
+    comp = pd.read_csv(results_path)
+    if bundle and bundle["feature_set"] and "Feature set" in comp.columns:
+        comp = comp[comp["Feature set"] == bundle["feature_set"]]
+
+    metric_cols = [c for c in ["Precision", "Recall", "F1-score", "PR-AUC"] if c in comp.columns]
+    if metric_cols and not comp.empty:
+        id_cols = ["Model"]
+        if "Feature set" in comp.columns and comp["Feature set"].nunique() > 1:
+            id_cols.insert(0, "Feature set")
+        long = comp.melt(
+            id_vars=id_cols,
+            value_vars=metric_cols,
+            var_name="metric",
+            value_name="score",
+        )
+        fig = px.bar(
+            long,
+            x="metric",
+            y="score",
+            color="Model",
+            barmode="group",
+            text=long["score"].map("{:.3f}".format),
+            facet_col="Feature set" if "Feature set" in id_cols else None,
+        )
+        fig.update_traces(textposition="outside", cliponaxis=False)
+        fig.update_layout(xaxis_title=None, yaxis_title=None)
+        show_chart(fig, 360)
+    st.dataframe(comp, use_container_width=True, hide_index=True)
+elif metrics_path.exists():
     comp = pd.DataFrame(json.loads(metrics_path.read_text())).T.reset_index().rename(columns={"index": "model"})
     cols = [c for c in ["precision", "recall", "f1", "pr_auc"] if c in comp.columns]
     if cols:
