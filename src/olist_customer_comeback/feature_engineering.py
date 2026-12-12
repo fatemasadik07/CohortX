@@ -9,6 +9,7 @@ This follows the instructor's notebook:
   4. build the target (1 = came back within 180 days, 0 = did not)
   5. build features from the FIRST order only
 """
+import numpy as np
 import pandas as pd
 
 from .dataset import (
@@ -20,6 +21,15 @@ from .dataset import (
     read_orders,
     read_products,
 )
+
+OBSERVATION_END = pd.Timestamp("2018-03-31 23:59:59")
+
+EXTRA_FEATURES = [
+    "avg_review_score", "min_review_score", "low_review_share",
+    "avg_delivery_days", "avg_delay_days", "late_delivery_rate",
+    "avg_items_per_order", "avg_freight_share",
+    "avg_installments", "credit_card_share",
+]
 
 # ---- settings (same as the instructor's notebook) ----
 DATA_START = pd.Timestamp("2017-01-01")   # 2016 has almost no data
@@ -145,6 +155,122 @@ def build_dataset():
     )
     print(f"customers: {len(df):,} | repeat buyers: {int(df['target'].sum()):,} "
           f"({df['target'].mean():.2%})")
+    return df
+
+
+def build_extra_features(customers, orders, order_items, order_payments,
+                         order_reviews, cutoff=OBSERVATION_END):
+    """Build customer-level features using only information known at cutoff."""
+    o = orders.merge(
+        customers[["customer_id", "customer_unique_id"]],
+        on="customer_id",
+        how="left",
+    )
+
+    for col in [
+        "order_purchase_timestamp",
+        "order_delivered_customer_date",
+        "order_estimated_delivery_date",
+    ]:
+        o[col] = pd.to_datetime(o[col], errors="coerce")
+
+    o = o[
+        (o["order_purchase_timestamp"] <= cutoff)
+        & (o["order_status"] != "canceled")
+    ].copy()
+
+    delivered = o["order_delivered_customer_date"].where(
+        o["order_delivered_customer_date"] <= cutoff
+    )
+    o["delivery_days"] = (delivered - o["order_purchase_timestamp"]).dt.days
+    o["delay_days"] = (
+        delivered - o["order_estimated_delivery_date"]
+    ).dt.days
+    o["is_late"] = (
+        o["delay_days"] > 0
+    ).astype(float).where(o["delay_days"].notna())
+
+    reviews = order_reviews.copy()
+    reviews["review_creation_date"] = pd.to_datetime(
+        reviews["review_creation_date"], errors="coerce"
+    )
+    reviews = reviews[reviews["review_creation_date"] <= cutoff]
+    review_score = reviews.groupby("order_id")["review_score"].mean()
+    review_score.name = "review_score"
+    o = o.merge(review_score, on="order_id", how="left")
+    o["low_review"] = (
+        o["review_score"] <= 2
+    ).astype(float).where(o["review_score"].notna())
+
+    item_columns = ["order_id", "order_item_id"]
+    if "price" in order_items.columns:
+        item_columns.append("price")
+    if "freight_value" in order_items.columns:
+        item_columns.append("freight_value")
+
+    items = order_items[item_columns].groupby("order_id").agg(
+        n_items=("order_item_id", "count"),
+        items_value=("price", "sum") if "price" in item_columns else ("order_item_id", "count"),
+        freight=("freight_value", "sum") if "freight_value" in item_columns else ("order_item_id", "count"),
+    )
+    if "price" not in item_columns:
+        items["items_value"] = 0.0
+    if "freight_value" not in item_columns:
+        items["freight"] = 0.0
+    total = (items["items_value"] + items["freight"]).replace(0, np.nan)
+    items["freight_share"] = items["freight"] / total
+    o = o.merge(items[["n_items", "freight_share"]], on="order_id", how="left")
+
+    payments = order_payments.groupby("order_id").agg(
+        installments=("payment_installments", "max"),
+        credit_card=("payment_type", lambda s: float((s == "credit_card").any())),
+    )
+    o = o.merge(payments, on="order_id", how="left")
+
+    if o.empty:
+        return pd.DataFrame(columns=["customer_unique_id"] + EXTRA_FEATURES)
+
+    return o.groupby("customer_unique_id").agg(
+        avg_review_score=("review_score", "mean"),
+        min_review_score=("review_score", "min"),
+        low_review_share=("low_review", "mean"),
+        avg_delivery_days=("delivery_days", "mean"),
+        avg_delay_days=("delay_days", "mean"),
+        late_delivery_rate=("is_late", "mean"),
+        avg_items_per_order=("n_items", "mean"),
+        avg_freight_share=("freight_share", "mean"),
+        avg_installments=("installments", "mean"),
+        credit_card_share=("credit_card", "mean"),
+    ).reset_index()
+
+
+def add_features(df):
+    """Add repeat-customer and engineered features to the legacy dataset schema."""
+    df = df.copy()
+    df["first_purchase"] = pd.to_datetime(df["first_purchase"])
+    df["last_purchase"] = pd.to_datetime(df["last_purchase"])
+    df["is_repeat_customer"] = (df["total_orders"] > 1).astype(int)
+    df["cancel_rate"] = df["canceled_orders"] / df["total_orders"]
+    df["days_between_first_last"] = (
+        df["last_purchase"] - df["first_purchase"]
+    ).dt.days
+    df["days_since_first_purchase"] = (
+        OBSERVATION_END - df["first_purchase"]
+    ).dt.days
+    df["log_total_spending"] = np.log1p(df["total_spending"])
+    df["log_avg_order_value"] = np.log1p(df["avg_order_value"])
+
+    extra = build_extra_features(
+        read_customers(),
+        read_orders(),
+        read_order_items(),
+        read_order_payments(),
+        read_order_reviews(),
+    )
+    df = df.merge(extra, on="customer_unique_id", how="left")
+    df["log_avg_delivery_days"] = np.log1p(
+        df["avg_delivery_days"].clip(lower=0)
+    )
     return df
 
 
