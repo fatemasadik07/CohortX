@@ -1,325 +1,173 @@
-<div align="center">
+# Olist Customer Comeback
 
-# ⚡ Olist Customer Comeback Platform
+An analytics and machine-learning project using the Brazilian E-Commerce Public Dataset by Olist. It includes SQL queries, an ML feature pipeline, model training, a Streamlit dashboard, and a legacy FastAPI prediction endpoint.
 
-### *E-Commerce Customer Intelligence: SQL Analytics, Repeat-Purchase Prediction & Interactive Dashboard*
+Run the commands below from the repository root, the directory containing this README. If a separate `olist_customer_comeback/` checkout is present inside the repository, it is independent; these commands use files in the outer repository.
 
-[![Python](https://img.shields.io/badge/Python-E6E6FA?style=for-the-badge&logo=python&logoColor=333333)](#) [![SQLite](https://img.shields.io/badge/SQLite-CC76D6?style=for-the-badge&logo=sqlite&logoColor=333333)](#) [![XGBoost](https://img.shields.io/badge/XGBoost-C618D6?style=for-the-badge&logoColor=white)](#) [![Streamlit](https://img.shields.io/badge/Streamlit-DA70D6?style=for-the-badge&logo=streamlit&logoColor=white)](#) [![FastAPI](https://img.shields.io/badge/FastAPI-C71585?style=for-the-badge&logo=fastapi&logoColor=white)](#) [![License: MIT](https://img.shields.io/badge/License-MIT-B0C4DE?style=for-the-badge)](#)
+## Prediction task
 
-*Turning raw order data into SQL insights, repeat-buyer predictions, and a dashboard that actually tells a story.* ✨
+The current source pipeline predicts whether a customer places another order within 180 days of their first valid order.
 
-</div>
+- One row represents one customer and their first valid order.
+- The label is `1` when the customer places another order on a later day within 180 days; otherwise it is `0`.
+- The split is chronological. A 180-day purge prevents training labels from overlapping the test period.
+- The `checkout` feature set uses information available when the first order is placed.
+- The `full` feature set also uses delivery and review information, which is only available later.
 
----
+Repeat purchases are uncommon in this dataset, so the training report emphasizes PR-AUC, precision, recall, and F1 rather than accuracy alone.
 
-## 💅🏽 Overview
+## Dataset
 
-Let's be real: keeping existing customers around is *so* much easier and cheaper than constantly chasing new ones! But most e-commerce teams are sitting on piles of order data without a clear view of **how customers buy** or **who is likely to come back**.
-
-We built **Olist Customer Comeback Platform** to fix that with a super smooth, step-by-step workflow:
-
-1. **Store It Properly:** A relational database holding customers, orders, products, categories, and payments, so the data finally lives in one organised place.
-2. **Ask SQL the Big Questions:** Purchase frequency, revenue, average order value, product performance, and repeat-purchase patterns, all answered with clean SQL.
-3. **Clean & Explore:** Python handles cleaning, missing values, feature creation, EDA, and correlation analysis, so we know our data before we trust it.
-4. **Predict Who Comes Back:** Machine-learning models predict whether a customer will buy again within X days after a cutoff date.
-5. **Show It Off:** An interactive dashboard covering revenue, customers, products, customer segments, and model predictions, plus a prediction API.
-
----
-
-## 📊 Dataset
-
-We use the **[Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce)** from Kaggle: around **100K orders across 9 tables**, placed on a Brazilian marketplace between 2016 and 2018.
-
-The raw CSV files are **not stored in this repo**. Download the dataset from Kaggle and place the files below in `data/raw/`. We don't need `olist_geolocation_dataset.csv` or the sellers file for our analysis.
-
-<div align="center">
+The project uses the [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce), covering orders placed between 2016 and 2018. Place the following CSV files in `data/raw/` if they are not already present:
 
 | File | Used for |
-| ---- | -------- |
-| `olist_customers_dataset.csv` | Customers |
-| `olist_orders_dataset.csv` | Orders and delivery timestamps |
-| `olist_order_items_dataset.csv` | Order lines and prices |
-| `olist_products_dataset.csv` | Products |
-| `product_category_name_translation.csv` | Categories (English names) |
-| `olist_order_payments_dataset.csv` | Payments |
-| `olist_order_reviews_dataset.csv` | Review scores (model feature) |
-| `olist_sellers_dataset.csv` | Seller performance analysis |
+| --- | --- |
+| `olist_customers_dataset.csv` | Customer identifiers and states |
+| `olist_orders_dataset.csv` | Order status and timestamps |
+| `olist_order_items_dataset.csv` | Items, prices, and products |
+| `olist_order_payments_dataset.csv` | Payment types and installments |
+| `olist_order_reviews_dataset.csv` | First-order review features |
+| `olist_products_dataset.csv` | Product categories |
+| `product_category_name_translation.csv` | English category names |
+| `olist_sellers_dataset.csv` | Required by the dashboard's raw-file check |
 
+The geolocation CSV is not required. `customer_id` is generated per order; use `customer_unique_id` to identify a customer across orders. The dataset retains its own license and is not covered by this repository's MIT license.
 
-</div>
+## Repository layout
 
-> **Heads up:** In this dataset, `customer_id` is generated *per order*. We use `customer_unique_id` to recognise the same person across multiple orders! 🔑
-
-> **License note:** The dataset keeps its original license (see the Kaggle page, which credits Olist) and is not covered by this repo's MIT license.
-
----
-
-## 🗂️ Project Structure
-
-```
-olist_customer_comeback/
-├── api/                  # Prediction API
-├── dashboard/            # Interactive dashboard
-├── data/
-│   ├── raw/              # Olist CSV files (download from Kaggle)
-│   ├── cleaned_data/     # Generated by the pipeline
-│   └── ml_dataset/       # Generated: final features + target
-├── database/
-│   ├── schema.sql        # Relational schema
-│   └── load_data.py      # Builds the database from the CSVs
-├── models/               # Trained models (created by training)
-├── notebooks/
-│   ├── 01_overview_and_error_correction.ipynb
-│   ├── 02_data_cleaning.ipynb
-│   ├── 03_eda.ipynb
-│   ├── 04_model_comparison.ipynb
-│   └── 05_final_evaluation.ipynb
-├── sql/                  # SQL analytics queries
-├── src/olist_customer_comeback/
-│   ├── data_cleaning.py  # Cleaning functions
-│   ├── dataset.py        # Builds the ML dataset
-│   ├── features.py       # Feature engineering
-│   ├── paths.py          # Central file paths
-│   ├── pipeline.py       # Data pipeline
-│   └── train_pipeline.py # Model training
-├── tests/
-├── pyproject.toml
-├── requirements.txt
-└── uv.lock
-```
-
-> `data/cleaned_data/`, `data/ml_dataset/`, `models/` and `database/olist.db` are **generated files**. They aren't stored in the repo, so create them by running the pipeline (see below).
-
----
-
-## 🦄 Team & Responsibilities
-
-<div align="center">
-
-| Area | Lead | Primary Responsibilities |
-| ---- | ---- | ------------------------ |
-| Database & SQL | **Youssef El-Kholy** | Relational schema, data loading, and SQL analytics queries. |
-| Data Prep & EDA | **Menna Ahmed** | Data cleaning, missing-value treatment, cutoff-based labelling, feature creation, EDA, and correlation analysis. |
-| Predictive Modelling | **Fatema Sadik** | Model training and comparison, class-imbalance handling, and final evaluation. |
-| API | **Rabab Mohamed** | Prediction API serving the trained model. |
-| Dashboards & UI | **Malak Mostafa** | Multi-page dashboard, interactive charts, layout design, and overall user experience. |
-| QA & Testing | **Farah Nasser** | Data validation, leakage checks, code review, and project documentation. |
-
-Built with grit, coffee, and teamwork by 5 girls and 1 guy for our DEPI Capstone!🥳
-
-</div>
-
----
-
-## 🗄️ Database Design
-
-Five core tables (plus reviews), all linked by keys:
-
-```
-customers ──< orders ──< order_items >── products >── categories
-                │
-                ├──< payments
-                └──< order_reviews
+```text
+api/
+  main.py                         Legacy FastAPI endpoint
+dashboard/
+  dashboard/
+    Home.py                       Streamlit entry point
+    db_utils.py                   Shared data paths and dashboard helpers
+    pages/
+      1_Revenue.py
+      2_Customers.py
+      3_Products.py
+      4_Customer_Segments.py
+      5_Model_Predictions.py
+data/
+  raw/                             Olist source CSVs
+  ml_dataset/                     Generated ML feature tables
+database/
+  load_data.py                    Placeholder; no loader is implemented yet
+  schema.sql                      Placeholder; no schema is implemented yet
+models/
+  best_model.joblib               Legacy model used by the API
+  best_model_checkout.joblib      Generated checkout model
+  best_model_full.joblib          Generated full model
+notebooks/
+  01_EDA_raw_data.ipynb
+  02_data_understanding_and_cleaning.ipynb
+  03_exploratory_data_analysis.ipynb
+  04_first_purchase_feature_engineering.ipynb
+  05_repeat_purchase_prediction.ipynb
+reports/
+  model_results.csv               Generated model comparison
+sql/                               SQL analytics queries
+src/olist_customer_comeback/
+  dataset.py
+  feature_engineering.py
+  paths.py
+  pipeline.py
+  train_pipeline.py
+tests/
 ```
 
-- The schema is in `database/schema.sql`, and the loader is `database/load_data.py`.
-- The analytics queries are in `sql/`:
+The current source training pipeline writes `data/ml_dataset/first_order_dataset.csv`, `models/best_model_checkout.joblib`, `models/best_model_full.joblib`, and `reports/model_results.csv`.
 
-| Query | Question it answers |
-| ----- | ------------------- |
-| `01_purchase_frequency.sql` | How many orders does each customer place? |
-| `02_revenue_over_time.sql` | How does revenue change month by month, and how do customers pay? |
-| `03_average_order_value.sql` | What is the average order value, by month and by state? |
-| `04_product_performance.sql` | Which categories earn the most and are rated best? |
-| `05_repeat_purchase_patterns.sql` | What share of customers buy again, and how soon? |
+## Setup
 
----
+Python 3.11 or newer is required.
 
-## 🤖 Machine Learning Task
+### With uv
 
-**Repeat-Purchase Prediction (Binary Classification):** given a customer's order history up to a **cutoff date**, predict whether they buy again within **X days** after it.
-
-- **No peeking!** Features (recency, frequency, order value, payment type, delivery time, review score, product category, etc.) only use orders placed *before* the cutoff.
-- **Label:** `1` if the customer orders again within X days after the cutoff, otherwise `0`.
-- **Imbalance alert:** Repeat buyers are a small minority, so we use class weighting and judge models with precision, recall, F1, and PR-AUC instead of accuracy alone.
-- **Model comparison:** candidate models are compared in `notebooks/04_model_comparison.ipynb`, and the best one is evaluated in `notebooks/05_final_evaluation.ipynb`.
-
----
-
-## 💄 Technology Stack
-
-- **Database & SQL:** SQLite
-- **Data Wrangling & ML:** Python, Pandas, NumPy, Scikit-learn, XGBoost
-- **Notebooks & Visualisation:** Jupyter, Matplotlib, Seaborn, Plotly
-- **Dashboard:** Streamlit
-- **API:** FastAPI, Uvicorn
-- **Environment:** uv, `pyproject.toml`, Python 3.10
-
----
-
-## 🎀 Getting Started
-
-### 🛠️ Environment Setup
-
-Confirm that Python 3.10 or higher is installed before configuring your local environment:
-
-```
-# Clone the repository and navigate to the project root
-git clone https://github.com/fatemasadik07/olist_customer_comeback
-cd olist_customer_comeback
-```
-
-**Option A: with uv (recommended)**
-
-```
+```bash
 uv sync
 ```
 
-**Option B: with pip**
+### With pip
 
-```
-python -m venv venv
+```bash
+python -m venv .venv
 
-# Activate on Windows (PowerShell):
-venv\Scripts\activate
-# Activate on macOS/Linux:
-source venv/bin/activate
+# macOS/Linux
+source .venv/bin/activate
 
-pip install --upgrade pip
-pip install -r requirements.txt
-```
+# Windows PowerShell
+# .venv\Scripts\Activate.ps1
 
-> **Note:** Download the Olist CSV files from Kaggle and put them in `data/raw/` before running anything! 📥
-
----
-
-### 🚀 How to Run the System
-
-Run the steps one by one, in this order:
-
-#### 1. Build the Database & Load the Data 🗄️
-
-```
-python database/load_data.py
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
 ```
 
-This creates `database/olist.db`, prints a row count for every table, and checks the foreign keys. Then run any query from `sql/` in a SQLite viewer (for example DBeaver or the VS Code SQLite extension).
+## Build the dataset and train models
 
-#### 2. Clean Data & Build the ML Dataset 🧼
+Run these commands from the repository root.
 
-```
+```bash
 PYTHONPATH=src python -m olist_customer_comeback.pipeline
+PYTHONPATH=src python -m olist_customer_comeback.train_pipeline
 ```
 
-#### 3. Train & Evaluate the Models 🤖
+The pipeline creates `data/ml_dataset/first_order_dataset.csv`. Training evaluates both feature sets using chronological time-series cross-validation and saves their selected models and the comparison report.
 
-```
+For Windows PowerShell, set the source path before running the commands:
+
+```powershell
+$env:PYTHONPATH = "src"
+python -m olist_customer_comeback.pipeline
 python -m olist_customer_comeback.train_pipeline
 ```
 
-#### 4. Launch the Dashboard 💻
+Training can take several minutes because it evaluates multiple models with cross-validation.
 
-```
+## Run the dashboard
+
+```bash
 python -m streamlit run dashboard/dashboard/Home.py
 ```
 
-The app will open at [http://localhost:8501](http://localhost:8501).
+Open [http://localhost:8501](http://localhost:8501). The overview, revenue, customer, segment, and product pages read the CSVs in `data/raw/`. The Model Predictions page reads generated feature tables from `data/ml_dataset/`, offers a model selector when multiple model files are available, and shows comparisons from `reports/model_results.csv`.
 
-#### 5. Start the API 🔌
+The checkout model is the default choice for predictions made soon after a first order. The full model uses delivery and review information, so it is only appropriate once that information is available. If you replace source CSVs while Streamlit is running, clear its cache or restart the app to reload them.
 
-```
-uvicorn api.main:app --reload --port 8000
-```
+## Run the legacy API
 
-Interactive docs: [http://localhost:8000/docs](http://localhost:8000/docs)
-
-
-#### 6. Start MLflow Experiment Tracking 📊
-
-Run the following command from the project root:
-
-```powershell
-uv run --link-mode=copy mlflow ui --backend-store-uri sqlite:///mlflow.db --default-artifact-root ./mlartifacts --host 127.0.0.1 --port 5000
+```bash
+python -m uvicorn api.main:app --reload --port 8000
 ```
 
-Open the MLflow dashboard at: [http://127.0.0.1:5000](http://127.0.0.1:5000)
+Open [http://localhost:8000/docs](http://localhost:8000/docs) for the interactive API documentation.
 
----
+The current API is a legacy endpoint: it loads `models/best_model.joblib` and accepts its older feature schema. The current source training pipeline creates the separate checkout/full models and does not update that API artifact.
 
-## 📈 Dashboard Pages
+## SQL and database status
 
-| Page | What You'll See |
-| ---- | --------------- |
-| 💰 Revenue | Revenue over time, average order value, payment methods |
-| 👯‍♀️ Customers | Customer counts, geography, new vs. repeat buyers |
-| 🛍️ Products | Top products and categories, product performance |
-| 🎯 Customer Segments | RFM-based segments and how each group behaves |
-| 🔮 Model Predictions | Repeat-purchase probabilities and model performance |
+The `sql/` directory contains queries for purchase frequency, revenue, average order value, product performance, and repeat-purchase patterns. The files `database/load_data.py` and `database/schema.sql` are currently empty placeholders, so there is not yet a working command to create and populate a SQLite database for those queries.
 
----
+## Notebooks and tests
 
-## 🏆 Results
+The notebooks document data understanding, cleaning, exploratory analysis, feature engineering, and model evaluation. The newer feature-engineering and prediction notebooks call the same `src` pipeline used by the commands above.
 
-### Experiment setup
+Run tests with uv:
 
-| Setting | Value |
-| ------- | ----- |
-| Cutoff date | `YYYY-MM-DD` |
-| Prediction window (X) | `__` days |
-| Customers in the ML dataset | `____` |
-| Repeat buyers (positive class) | `____` (`__`%) |
-| Train / test split | `__ / __` (stratified or time-based) |
+```bash
+uv run pytest
+```
 
-### Model comparison
+Or, in a pip environment, install the development test dependencies (`pytest` and `httpx`) and run:
 
-<div align="center">
+```bash
+python -m pytest
+```
 
-| Model | Precision | Recall | F1 | PR-AUC |
-| ----- | --------- | ------ | -- | ------ |
-| Logistic regression (baseline) | | | | |
-| XGBoost | | | | |
-| *Other model(s) you tried* | | | | |
+## Limitations
 
-</div>
+- The source data covers one marketplace and the 2016-2018 period; results may not generalize to other time periods or businesses.
+- Repeat buyers are a small minority, so individual predictions are uncertain.
+- The `full` feature set includes information that is unavailable immediately after checkout.
 
-**Best model:** `____`, chosen because `____`.
-**Decision threshold:** `__`, picked to balance precision and recall.
-
-*Add the confusion matrix, the precision-recall curve and the feature-importance chart from `notebooks/05_final_evaluation.ipynb` here.*
-
----
-
-## 💡 Insights
-
-Replace each line with a finding and its number, and delete any that your data doesn't support.
-
-**From the SQL analysis**
-- **Repeat buying:** only `__`% of customers placed more than one order, and they take about `__` days to come back.
-- **Revenue:** monthly revenue grew/peaked in `____` (for example around Black Friday), and `____` is the most used payment method.
-- **Products:** `____` is the top category by revenue, while `____` has the best average review score.
-- **Geography:** customers in `____` spend the most per order.
-
-**From the EDA and the model**
-- **Delivery and reviews:** late deliveries are linked to `lower/higher` review scores, and review score `does/doesn't` relate to repeat purchases.
-- **Top predictors:** the features that matter most are `____`, `____` and `____`.
-- **Segments:** the `____` RFM segment makes up `__`% of customers but `__`% of revenue.
-
-**Recommendations**
-- `____` (for example: focus retention offers on first-time buyers within `__` days of their first order).
-- `____` (for example: improve delivery times in regions where reviews are lowest).
-
----
-
-## ⚠️ Limitations
-
-- Repeat buyers are rare in this dataset, so predictions for them are uncertain.
-- The data covers 2016-2018 on a single marketplace, so findings may not generalise.
-- `customer_unique_id` can't link a person who used different accounts.
-
----
-
-<div align="center">
-
-*Developed with ✨ for the Digital Egypt Pioneers Initiative (DEPI) Capstone Project.*
-
-</div>
+See [LICENSE](./LICENSE) for this project's license.
