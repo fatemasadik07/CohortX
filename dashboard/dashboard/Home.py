@@ -10,18 +10,22 @@ from db_utils import (
     format_currency, format_number, kpi_row, page_path, raw_file_exists, section,
 )
 
-st.set_page_config(page_title="CohortX | Olist Customer Comeback", page_icon=".", layout="wide")
+st.set_page_config(page_title="CohortX · Olist Customer Comeback", page_icon="📊", layout="wide")
 apply_page_style()
 st.markdown("""
 <style>
 [class*="st-key-nav-"] { background: rgba(47,143,138,0.10); border: 1px solid rgba(47,143,138,0.28) !important; border-radius: 12px; padding: 14px 16px 6px; min-height: 150px; }
 [class*="st-key-nav-"]:hover { background: rgba(47,143,138,0.16); }
+
+/* Space between the title and the lead paragraph */
+[data-testid="stHeading"] h1 { padding-bottom: 1rem !important; }
+.lead { margin-top: 0.5rem !important; line-height: 1.7; }
 </style>
 """, unsafe_allow_html=True)
 
 missing = [name for name in RAW_FILES if not raw_file_exists(name)]
 if missing:
-    st.title("CohortX")
+    st.title("Olist Customer Comeback")
     st.error(f"{len(missing)} raw file(s) are missing from `{RAW_DIR}`:")
     st.code("\n".join(RAW_FILES[n] for n in missing))
     st.stop()
@@ -31,10 +35,12 @@ valid = orders[~orders["order_status"].isin(EXCLUDED_STATUSES)]
 delivered = valid[valid["order_status"] == "delivered"]
 per_customer = valid.groupby("customer_unique_id")["order_id"].nunique()
 one_time_share = 100 * (per_customer == 1).mean()
+avg_order_value = delivered.groupby("order_id")["order_value"].sum().mean()
 
-st.title("CohortX")
-left, right = st.columns([3, 2], gap="large")
+# Title lives inside the left column so the big stat lines up with it
+left, right = st.columns([3, 2], gap="large", vertical_alignment="center")
 with left:
+    st.title("Olist Customer Comeback")
     st.markdown(
         f"""<p class="lead">Olist sold to almost <b>{per_customer.size / 1000:,.0f}k</b> customers across Brazil,
         but only a tiny fraction ever came back for a second order. This dashboard shows who buys, what they buy,
@@ -53,7 +59,7 @@ kpi_row([
     ("Customers", format_number(per_customer.size)),
     ("Orders", format_number(valid["order_id"].nunique())),
     ("Revenue from delivered orders", format_currency(delivered["order_value"].sum())),
-    ("Customers with 2+ orders", f"{100 - one_time_share:.1f}%"),
+    ("Average order value", format_currency(avg_order_value)),
 ])
 
 st.divider()

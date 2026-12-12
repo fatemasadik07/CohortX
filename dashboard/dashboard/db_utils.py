@@ -4,6 +4,7 @@ Shared data loading, theme and UI helpers for the CohortX dashboard.
 Every page imports from here, so style and file names live in one place.
 """
 
+import html
 from pathlib import Path
 
 import pandas as pd
@@ -180,20 +181,42 @@ hr {{ margin: 1.6rem 0 !important; border-color: rgba(128,128,128,0.2) !importan
 
 .kpi {{ border-left: 3px solid #2F8F8A; padding: 2px 0 4px 14px; }}
 .kpi-label {{ font-size: 0.86rem; opacity: 0.7; }}
-.kpi-value {{ font-family: 'Sora', sans-serif; font-size: 1.85rem; font-weight: 600; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+.kpi-value {{ font-family: 'Sora', sans-serif; font-size: 1.85rem; font-weight: 600; line-height: 1.25; overflow-wrap: break-word; word-break: break-word; }}
+.kpi-value.kpi-value-text {{ font-size: 1.3rem; }}
 .kpi-sub {{ font-size: 0.8rem; opacity: 0.7; }}
 .kpi-sub.up {{ color: #2E9E6B; opacity: 1; }}
 .kpi-sub.down {{ color: {ALERT}; opacity: 1; }}
 .note {{ font-size: 0.9rem; opacity: 0.7; margin: -0.5rem 0 0.6rem; max-width: 75ch; }}
 .lead {{ font-size: 1.15rem; opacity: 0.85; max-width: 68ch; line-height: 1.55; }}
 .big-stat {{ font-family: 'Sora', sans-serif; font-size: 4.2rem; font-weight: 700; color: #2F8F8A; line-height: 1; }}
+
+/* Project name at the top of the sidebar */
+[data-testid="stSidebarNav"]::before {{
+    content: "E-Commerce\\A Customer Intelligence";
+    white-space: pre-line;
+    display: block;
+    padding: 0 1rem 0.9rem;
+    margin-bottom: 0.75rem;
+    border-bottom: 1px solid rgba(47,143,138,0.25);
+    font-family: 'Sora', 'Segoe UI', sans-serif;
+    font-size: 1.35rem;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    background: linear-gradient(90deg, #2F8F8A, #5CC3B8);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}}
+
+/* Hide the little link icon Streamlit puts next to headings */
+[data-testid="stHeaderActionElements"] {{ display: none !important; }}
 </style>
 """
 
 
 def apply_page_style() -> None:
     st.markdown(_CSS, unsafe_allow_html=True)
-    st.sidebar.caption("CohortX · DEPI Capstone")
 
 
 def kpi_row(items) -> None:
@@ -204,9 +227,15 @@ def kpi_row(items) -> None:
         sub = rest[0] if rest else None
         trend = rest[1] if len(rest) > 1 else ""
         sub_html = f'<div class="kpi-sub {trend or ""}">{sub}</div>' if sub else ""
+        # title= gives a native tooltip on hover as a backup; the value also
+        # wraps (see .kpi-value CSS) instead of being cut off with an
+        # ellipsis, so long text like a model name is fully visible either way.
+        safe_value = html.escape(str(value), quote=True)
+        long_text = isinstance(value, str) and len(value) > 10
+        value_class = "kpi-value kpi-value-text" if long_text else "kpi-value"
         col.markdown(
             f'<div class="kpi"><div class="kpi-label">{label}</div>'
-            f'<div class="kpi-value">{value}</div>{sub_html}</div>',
+            f'<div class="{value_class}" title="{safe_value}">{value}</div>{sub_html}</div>',
             unsafe_allow_html=True,
         )
 
