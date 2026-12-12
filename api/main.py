@@ -1,33 +1,67 @@
 from pathlib import Path
+from typing import Optional
 
 import joblib
 import pandas as pd
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 # --------------------------------------------------
-# 1. Project paths
+# 1. Project paths and model files
 # --------------------------------------------------
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+MODELS_DIR = PROJECT_ROOT / "models"
 
-MODEL_PATH = PROJECT_ROOT / "models" / "best_model.joblib"
+# Written by train_pipeline.py: one best model per feature set.
+MODEL_FILES = {
+    "checkout": "best_model_checkout.joblib",  # only information known when the order is placed
+    "full": "best_model_full.joblib",          # also uses delivery and review information
+}
+DEFAULT_THRESHOLD = 0.5  # the training script scores precision/recall at 0.5
+
+# Fields that only exist after delivery / review, needed by the "full" model.
+AFTER_ORDER_FIELDS = ["delivery_days", "delay_days", "review_score"]
 
 
 # --------------------------------------------------
-# 2. Load trained model
+# 2. Load trained models
 # --------------------------------------------------
 
-if not MODEL_PATH.exists():
-    raise FileNotFoundError(f"Model not found: {MODEL_PATH}")
+def load_models(models_dir: Path = MODELS_DIR) -> dict:
+    """Load every saved model that exists. A missing file is skipped, not an error."""
+    loaded = {}
+    for feature_set, file_name in MODEL_FILES.items():
+        path = models_dir / file_name
+        if not path.exists():
+            continue
+        artifact = joblib.load(path)
+        loaded[feature_set] = {
+            "model": artifact["model"],
+            "name": artifact["name"],
+            "threshold": float(artifact.get("threshold", DEFAULT_THRESHOLD)),
+            "features": list(artifact["features"]),
+        }
+    return loaded
 
-artifact = joblib.load(MODEL_PATH)
 
-model = artifact["model"]
-model_name = artifact["name"]
-threshold = float(artifact["threshold"])
-feature_columns = artifact["features"]
+MODELS = load_models()
+
+
+def get_model(feature_set: str) -> dict:
+    if feature_set not in MODEL_FILES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"feature_set must be one of: {', '.join(MODEL_FILES)}",
+        )
+    entry = MODELS.get(feature_set)
+    if entry is None:
+        raise HTTPException(
+            status_code=503,
+            detail=f"The '{feature_set}' model is not available. Run train_pipeline first.",
+        )
+    return entry
 
 
 # --------------------------------------------------
@@ -36,40 +70,28 @@ feature_columns = artifact["features"]
 
 app = FastAPI(
     title="Olist Customer Comeback API",
-    description="API for predicting customer comeback probability.",
-    version="1.0.0",
+    description="Predicts the probability that a new customer buys again within 180 days of their first order.",
+    version="2.0.0",
 )
 
 
 # --------------------------------------------------
-# 4. Request schema
+# 4. Request schema (first-order information)
 # --------------------------------------------------
 
 class PredictionRequest(BaseModel):
-    total_orders: float
-    delivered_orders: float
-    canceled_orders: float
-    recency: float
-    total_spending: float
-    avg_order_value: float
-    is_repeat_customer: float
-    cancel_rate: float
-    days_between_first_last: float
-    days_since_first_purchase: float
-    log_total_spending: float
-    log_avg_order_value: float
+    # Known when the first order is placed
+    n_items: float = Field(ge=0, description="Number of items in the first order")
+    total_price: float = Field(ge=0, description="Total item price of the first order")
+    payment_installments: float = Field(ge=0, description="Number of payment installments")
+    category: str = Field(description="Product category (English name)")
+    payment_type: str = Field(description="For example credit_card, boleto, voucher, debit_card")
+    customer_state: str = Field(description="Brazilian state code, for example SP")
 
-    avg_review_score: float
-    min_review_score: float
-    low_review_share: float
-    avg_delivery_days: float
-    avg_delay_days: float
-    late_delivery_rate: float
-    avg_items_per_order: float
-    avg_freight_share: float
-    avg_installments: float
-    credit_card_share: float
-    log_avg_delivery_days: float
+    # Only needed for feature_set=full (known after delivery and review)
+    delivery_days: Optional[float] = None
+    delay_days: Optional[float] = None
+    review_score: Optional[float] = None
 
 
 # --------------------------------------------------
@@ -87,19 +109,21 @@ def home():
 @app.get("/health")
 def health():
     return {
-        "status": "healthy",
-        "model_loaded": model is not None,
-        "model_name": model_name
+        "status": "healthy" if MODELS else "no model loaded",
+        "model_loaded": bool(MODELS),
+        "models": {fs: entry["name"] for fs, entry in MODELS.items()},
     }
 
 
 @app.get("/model-info")
-def model_info():
+def model_info(feature_set: str = "checkout"):
+    entry = get_model(feature_set)
     return {
-        "model_name": model_name,
-        "threshold": threshold,
-        "number_of_features": len(feature_columns),
-        "features": feature_columns
+        "feature_set": feature_set,
+        "model_name": entry["name"],
+        "threshold": entry["threshold"],
+        "number_of_features": len(entry["features"]),
+        "features": entry["features"],
     }
 
 
@@ -108,34 +132,39 @@ def model_info():
 # --------------------------------------------------
 
 @app.post("/predict")
-def predict(request: PredictionRequest):
+def predict(request: PredictionRequest, feature_set: str = "checkout"):
+    entry = get_model(feature_set)
+    model = entry["model"]
+    threshold = entry["threshold"]
+    feature_columns = entry["features"]
 
-    # Convert request into a dictionary
     customer_features = request.model_dump()
+
+    missing = [
+        col for col in feature_columns
+        if col in AFTER_ORDER_FIELDS and customer_features.get(col) is None
+    ]
+    if missing:
+        raise HTTPException(
+            status_code=422,
+            detail=f"The '{feature_set}' model also needs: {', '.join(missing)}",
+        )
 
     # Arrange features in the exact training order
     X = pd.DataFrame(
         [[customer_features[col] for col in feature_columns]],
-        columns=feature_columns
+        columns=feature_columns,
     )
 
     try:
         probabilities = model.predict_proba(X)[0]
-
         classes = list(model.classes_)
 
         if 1 not in classes:
             raise ValueError("Model does not contain class 1.")
 
-        comeback_index = classes.index(1)
-
-        comeback_probability = float(
-            probabilities[comeback_index]
-        )
-
-        prediction = int(
-            comeback_probability >= threshold
-        )
+        comeback_probability = float(probabilities[classes.index(1)])
+        prediction = int(comeback_probability >= threshold)
 
     except Exception as error:
         raise HTTPException(
@@ -150,9 +179,8 @@ def predict(request: PredictionRequest):
             if prediction == 1
             else "Unlikely to comeback"
         ),
-        "comeback_probability": round(
-            comeback_probability, 4
-        ),
+        "comeback_probability": round(comeback_probability, 4),
         "threshold": threshold,
-        "model_name": model_name
+        "model_name": entry["name"],
+        "feature_set": feature_set,
     }
